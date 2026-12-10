@@ -88,7 +88,7 @@ def run_chunk_lambda(kind: str, event: dict, context) -> dict:
         reports_processor,
         run_chunk,
     )
-    from coverage import done_ids, load_details
+    from coverage import done_ids, load_details, weak_skip_ids
     from fide_http import AdaptiveRateLimiter, FideBlocked, PoliteFetcher
     from get_tournament_details import _read_ids_from_path
 
@@ -158,7 +158,14 @@ def run_chunk_lambda(kind: str, event: dict, context) -> dict:
         )
 
     try:
-        result = run_chunk(ids, done, process, flush, deadline=deadline)
+        result = run_chunk(
+            ids,
+            done,
+            process,
+            flush,
+            deadline=deadline,
+            rechecks=weak_skip_ids(bucket, base, kind),
+        )
     except FideBlocked as e:
         summarize(getattr(e, "chunk_result", None), True, str(e))
         raise

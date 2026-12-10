@@ -412,6 +412,28 @@ def read_expected_ids(bucket: str, base: str, read_bytes: ReadBytes) -> list[str
         ) from e
 
 
+def weak_skip_ids(
+    bucket: str,
+    base: str,
+    kind: str,
+    *,
+    list_objects: ListObjects | None = None,
+    read_bytes: ReadBytes | None = None,
+) -> set[str]:
+    """Tournaments with at least one weak skip sighting (confirmed or not).
+    Refetching them is a recheck, exempt from the worker's weak-skip breaker."""
+    list_objects, read_bytes = _default_io(list_objects, read_bytes)
+    files = list_month_files(bucket, base, list_objects)
+    if kind == "details":
+        paths, reasons = files.details_skipped, DETAILS_SKIPPABLE_ERRORS
+    elif kind == "reports":
+        paths, reasons = files.reports_skipped, SKIPPABLE_ERRORS
+    else:
+        raise ValueError(f"kind must be details or reports (got {kind!r})")
+    _, weak = _weak_sightings(_read_json_entries(read_bytes, bucket, paths), reasons)
+    return set(weak)
+
+
 def done_ids(
     bucket: str,
     base: str,
