@@ -228,12 +228,24 @@ def compute_coverage(
 
 def gave_up_ids(failure_files: list[list[dict]]) -> set[str]:
     """IDs that failed in at least GIVE_UP_AFTER_RUNS separate failure files
-    (one file per worker invocation)."""
+    (one file per worker invocation). Block and strain errors (429, timeouts,
+    5xx, empty pages) say nothing about the tournament, so they never count:
+    only errors that persist while FIDE serves us normally can give up."""
     from collections import Counter
+
+    from fide_http import is_block_error, is_strain_error
 
     counts: Counter = Counter()
     for entries in failure_files:
-        counts.update({str(e.get("tournament_code")) for e in entries})
+        counts.update(
+            {
+                str(e.get("tournament_code"))
+                for e in entries
+                if not (
+                    is_block_error(e.get("error")) or is_strain_error(e.get("error"))
+                )
+            }
+        )
     return {t for t, n in counts.items() if n >= GIVE_UP_AFTER_RUNS}
 
 

@@ -4,14 +4,16 @@ retry goes through, automatic slowdown on signs of strain, and a hard stop
 (FideBlocked) when FIDE starts blocking our IP.
 
 FIDE's throttling (CloudWatch, Mar–May 2026) is a per-IP firewall block: packets
-silently dropped (connect timeouts) or connections refused, never HTTP 429.
+silently dropped (connect timeouts) or connections refused. Since late Nov 2026
+FIDE also throttles with HTTP 429 or empty 200 pages; even at 0.05 req/s the
+429s kept coming, so a 429 is a block, not a load signal.
 Once an IP is blocked it essentially never recovers within a run, so grinding on
 only wastes Lambda time and may extend the block. The rule here:
 
   block signal  -> wait 30s, try once more, then raise FideBlocked
                    (Step Functions waits 30min -> 1h -> 2h ... before retrying)
   strain signal -> halve the request rate, retry later through the limiter
-                   (HTTP 5xx/429, read timeouts, dropped connections, latency
+                   (HTTP 5xx, read timeouts, dropped connections, latency
                    climbing well above its baseline)
   clean streak  -> creep the rate back up toward the configured target
 
@@ -53,16 +55,16 @@ def is_empty_page(content: Optional[bytes]) -> bool:
 
 
 # Connection never established: the firewall is dropping or refusing us.
-# Empty pages are treated the same way: stop and wait instead of recording
-# thousands of bogus results.
+# Empty pages and HTTP 429 are treated the same way: stop and wait instead of
+# recording thousands of bogus results or failures.
 _BLOCK_RE = re.compile(
     r"connect ?timeout|connecttimeout|errno 111|connection refused"
-    r"|failed to establish a new connection|http 403|empty response",
+    r"|failed to establish a new connection|http 403|http 429|empty response",
     re.I,
 )
 # Server reachable but struggling or shedding load.
 _STRAIN_RE = re.compile(
-    r"http (429|5\d\d)|read timed out|read ?timeout|remotedisconnected"
+    r"http 5\d\d|read timed out|read ?timeout|remotedisconnected"
     r"|remote end closed|connection reset|connection aborted|\beof\b|broken pipe",
     re.I,
 )

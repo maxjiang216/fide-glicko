@@ -245,6 +245,11 @@ def test_failures_in_three_runs_are_given_up():
     runs = [[{"tournament_code": "9", "error": "HTTP 404"}]] * 3
     assert gave_up_ids(runs[:2]) == set()
     assert gave_up_ids(runs) == {"9"}
+    transient = [
+        [{"tournament_code": "7", "error": e}]
+        for e in ["HTTP 429", "HTTP 503", "empty response (http 200)"]
+    ]
+    assert gave_up_ids(transient) == set()
     cov = compute_coverage(["8", "9"], {"8", "9"}, {"8"}, set(), set(), set(), {"9"})
     assert cov.complete and cov.gave_up_reports == ["9"]
 

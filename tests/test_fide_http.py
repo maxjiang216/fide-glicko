@@ -62,7 +62,9 @@ def _script(*errors):
     return fetch, calls
 
 
-@pytest.mark.parametrize("err", [CONNECT_TIMEOUT, REFUSED, "empty response (http 200)"])
+@pytest.mark.parametrize(
+    "err", [CONNECT_TIMEOUT, REFUSED, "empty response (http 200)", "HTTP 429"]
+)
 def test_block_errors(err):
     assert is_block_error(err)
     assert not is_strain_error(err)
@@ -72,7 +74,6 @@ def test_block_errors(err):
     "err",
     [
         "HTTP 502",
-        "HTTP 429",
         READ_TIMEOUT,
         "network error: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))",
     ],
