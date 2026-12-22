@@ -62,3 +62,7 @@ exploratory/OPTIMIZATION_NOTES.md
 data/
 src/scraper/data/
 src/data/
+
+# Run logs and Rust build output
+runs/
+rating/target/

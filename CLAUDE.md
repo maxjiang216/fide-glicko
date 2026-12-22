@@ -51,8 +51,9 @@ The project scrapes FIDE chess data (federations, tournaments, player lists, gam
 - **`handlers/`** — Lambda entry points (thin wrappers). Parse events, build S3 paths, call scraper functions, return responses. One file per Lambda function.
 - **`infra/step-function/pipeline.asl.json`** — Step Functions ASL definition for the full pipeline.
 - **`template.yaml`** — SAM template defining all Lambdas and the state machine.
-- **`scripts/`** — Automation: `run_full_pipeline.py` (local end-to-end), `run_prod_backfill.py` (AWS Step Functions backfill), `prepare_functions.sh` (build prep).
+- **`scripts/`** — Automation: `run_full_pipeline.py` (local end-to-end), `run_prod_backfill.py` (AWS Step Functions backfill), `run_month_local.py` (local backfill, used because FIDE blocks AWS), `fide_batch.sh` (small batch for the systemd timer in `infra/systemd/`), `prepare_functions.sh` (build prep).
 - **`tests/`** — Pytest tests. HTML fixtures in `tests/fixtures/`. `conftest.py` adds `src/scraper` to sys.path.
+- **`docs/`** — `pipeline-design.md` (audit and design) and `run-log.md` (backfill runs, incidents, data repairs; add new runs here).
 - **`exploratory/`** — Prototyping and one-off scripts; excluded from Black formatting.
 
 ### Lambda packaging
@@ -93,6 +94,7 @@ s3://fide-glicko/
 - **CGO fallback**: Republic of Congo is hard-coded into `get_federations.py` because FIDE's country selector omits it. The `test_cgo_in_federations` online test verifies it's present.
 - **Rate limits / FIDE blocking**: FIDE blocks per IP (dropped/refused connections, never 429). All requests go through `src/scraper/fide_http.py` (one rate limiter incl. retries, halves rate on strain, raises `FideBlocked` on block; Step Functions waits 30m→4h). Default 0.3 req/s per step, `max_concurrency` 1; tune via SSM. Never raise parallelism to go faster.
 - **Resumable steps**: Tournaments, DetailsChunk and ReportsChunk save progress as part files and stop before the 900s Lambda limit; the state machine loops them while `remaining > 0`. Merge and validate refuse incomplete months (`coverage.py`).
+- **Time controls**: Only details pages have them. `time_control` is `S`/`R`/`B` or null (never guess `S`); `time_control_raw` keeps FIDE's text and the `tc_*` columns the parsed clock (`time_control.py`, null when unclear). The tournament list's `system` is the pairing system, not a time control.
 - **Parquet list fields**: Arbiter and organizer columns are stored as semicolon-separated strings in Parquet (not arrays) for compatibility. Split with `df['col'].str.split(';')`.
 - **Lambda imports**: Scraper modules are placed at the Lambda function root so `from get_federations import ...` resolves without package paths.
 - **CI**: Offline tests run on every push/PR. Deploy triggers on push to main when relevant files change. PRs generate a SAM changeset preview (no deploy).

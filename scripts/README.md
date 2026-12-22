@@ -2,6 +2,45 @@
 
 Production automation for the FIDE data pipeline.
 
+| Script | Purpose |
+|--------|---------|
+| `run_full_pipeline.py` | One month, saved locally |
+| `run_month_local.py` | One or all prod months, saved to S3, from this machine |
+| `fide_batch.sh` | One small `run_month_local.py` batch, for the systemd timer |
+| `check_fide_reports.sh` | One request: are FIDE's report pages serving data? |
+| `run_prod_backfill.py` | A range of prod months on AWS |
+| `scrape_country_months.py` | Which months have tournaments, per country |
+| `repair_time_controls.py` | One-off repair of stored time controls (2026-12-22) |
+| `local_pipeline_test.py`, `validate_step_function.py` | Test the AWS pipeline before deploying |
+| `prepare_functions.sh`, `ensure_ecr_repos.sh`, `bootstrap_github_deploy_policy.sh` | Build and deploy helpers |
+
+## run_month_local.py
+
+Runs the same workers as the AWS pipeline from this machine, because FIDE drops connections from AWS. Progress is saved to S3, so it can be stopped and restarted at any time.
+
+```bash
+# One month
+uv run scripts/run_month_local.py --month 2024-04
+
+# All prod months, newest first; complete months are skipped
+uv run scripts/run_month_local.py --all-prod
+
+# At most about 50 requests, stopping at the first sign of a block
+uv run scripts/run_month_local.py --all-prod --max-requests 50 --rate 0.1
+```
+
+### Small batches on a timer
+
+FIDE limits how many pages it serves in a few hours. `fide_batch.sh` stays under that with 50 requests every 2 hours (change with `FIDE_BATCH_REQUESTS` and `FIDE_BATCH_RATE`). The units expect the repo in `~/projects/fide-glicko`.
+
+```bash
+cp infra/systemd/fide-batch.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now fide-batch.timer    # start
+systemctl --user disable --now fide-batch.timer   # pause
+grep BATCH runs/fide-batch.log                    # one line per batch
+```
+
 ## run_prod_backfill.py
 
 Run the AWS Step Function pipeline for a range of prod months with controlled concurrency.
