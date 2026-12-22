@@ -346,3 +346,23 @@ def test_failures_do_not_reset_weak_streak():
             deadline=float("inf"),
             max_weak_streak=3,
         )
+
+
+def test_request_budget_stops_and_saves():
+    flushed, asked = [], []
+
+    def process(tid):
+        asked.append(tid)
+        return _ok(tid)
+
+    res = run_chunk(
+        [str(i) for i in range(10)],
+        set(),
+        process,
+        lambda outs: flushed.append(len(outs)) or "p",
+        deadline=float("inf"),
+        out_of_requests=lambda: len(asked) >= 4,
+    )
+    assert res.stopped == "request_budget"
+    assert flushed == [4]
+    assert res.remaining == 6

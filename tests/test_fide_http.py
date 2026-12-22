@@ -254,3 +254,14 @@ def test_empty_page_is_not_no_data(module):
 
     result, error, _, _ = fetch("365437", Session(), max_attempts=1)
     assert result is None and error == EMPTY_PAGE_ERROR
+
+
+def test_no_block_retry_raises_on_first_signal():
+    clock = FakeClock()
+    fetch, calls = _script("HTTP 429", None)
+    fetcher = PoliteFetcher(
+        _limiter(clock), sleep=clock.sleep, clock=clock, retry_block=False
+    )
+    with pytest.raises(FideBlocked):
+        fetcher.fetch("t", fetch)
+    assert len(calls) == 1

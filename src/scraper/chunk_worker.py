@@ -73,7 +73,7 @@ class ChunkResult:
     unconfirmed: int = 0  # saved weak skips, still counted in remaining
     failed: list[tuple[str, str]] = field(default_factory=list)
     parts: list[str] = field(default_factory=list)
-    stopped: str = "complete"  # complete | time_budget
+    stopped: str = "complete"  # complete | time_budget | request_budget
 
     @property
     def remaining(self) -> int:
@@ -105,6 +105,7 @@ def run_chunk(
     clock: Callable[[], float] = time.monotonic,
     rechecks: frozenset[str] | set[str] = frozenset(),
     max_weak_streak: int = MAX_WEAK_SKIP_STREAK,
+    out_of_requests: Callable[[], bool] = lambda: False,
 ) -> ChunkResult:
     """Process ids not in done; flush OK/SKIP outcomes in parts. See module doc.
 
@@ -113,6 +114,7 @@ def run_chunk(
     max_weak_streak pile up, FIDE is likely serving pages without tables, so
     they are dropped and FideBlocked is raised. rechecks: ids already seen as
     weak skips, whose refetch to confirm is expected to be a weak skip again.
+    out_of_requests: checked before each tournament; True stops cleanly.
     FAIL outcomes neither release nor extend the streak.
     """
     from fide_http import FideBlocked
@@ -145,6 +147,10 @@ def run_chunk(
             if clock() >= deadline:
                 res.stopped = "time_budget"
                 logger.info("Time budget reached; stopping with work left")
+                break
+            if out_of_requests():
+                res.stopped = "request_budget"
+                logger.info("Request budget used; stopping with work left")
                 break
             out = process_one(tid)
             if out.status == FAIL:

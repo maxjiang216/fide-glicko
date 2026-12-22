@@ -189,6 +189,8 @@ class PoliteFetcher:
     limiter: AdaptiveRateLimiter
     block_retry_wait_s: float = 30.0
     strain_retries: int = 3
+    # False: raise FideBlocked on the first block signal, without the one retry.
+    retry_block: bool = True
     # Absolute clock() time by which fetch() must have returned (Lambda end
     # minus time to save work). A retry is only made if a whole attempt fits.
     hard_deadline: float = float("inf")
@@ -229,7 +231,7 @@ class PoliteFetcher:
         Returns the fetch result. Page-structure errors (e.g. "no data found")
         come back as-is. Strain errors are retried (slower) up to
         strain_retries times, then returned. Raises FideBlocked if a block
-        signal repeats after one wait.
+        signal repeats after one wait (or at once if retry_block is False).
         """
         block_retried = False
         strain_left = self.strain_retries
@@ -245,7 +247,7 @@ class PoliteFetcher:
                     self.clock() + self.block_retry_wait_s + self.attempt_budget_s
                     > self.hard_deadline
                 )
-                if block_retried or no_time:
+                if block_retried or no_time or not self.retry_block:
                     raise FideBlocked(
                         f"FIDE blocking this IP ({label}: {error}); stopping so the "
                         "run can wait instead of grinding"

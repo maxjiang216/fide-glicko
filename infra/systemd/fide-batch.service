@@ -1,0 +1,8 @@
+[Unit]
+Description=One small FIDE scraping batch
+
+[Service]
+Type=oneshot
+ExecStart=%h/projects/fide-glicko/scripts/fide_batch.sh
+TimeoutStartSec=90min
+Nice=10
