@@ -304,6 +304,13 @@ def merge_newest_first(
             continue
         claimed.update(v for v in ids.to_pylist() if v is not None)
         kept.append(t)
+    if not kept:
+        # Months without any rows (2006-01) keep the columns, so readers of
+        # the merged file still find them.
+        return next(
+            (t.slice(0, 0) for t in tables_newest_first if col in t.column_names),
+            pa.table({}),
+        )
     return concat_unified(kept)
 
 

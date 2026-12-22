@@ -286,3 +286,14 @@ def test_weak_skip_sightings_must_be_a_day_apart():
         "_file": "prod/2023-12/reports/tournament_reports_chunks/reports_chunk_3_of_7_skipped.json",
     }
     assert skippable_ids([legacy, e(a)]) == {"1"}
+
+
+def test_merge_without_rows_keeps_columns():
+    import pyarrow as pa
+
+    from coverage import merge_newest_first
+
+    empty = pa.table({"tournament_id": pa.array([], pa.string())})
+    merged = merge_newest_first([empty, empty])
+    assert merged.num_rows == 0
+    assert merged.column_names == ["tournament_id"]
