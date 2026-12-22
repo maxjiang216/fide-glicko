@@ -75,7 +75,10 @@ class Tournament:
     tournament_id: str
     name: str
     location: str
-    time_control: str  # 's' = standard, 'r' = rapid, 'b' = blitz
+    # Pairing system, same codes as "system" in the details data: 's' = Swiss,
+    # 'r' = round robin, 't' = team, ... NOT the time control, which the list
+    # does not contain (only details pages do).
+    system: str
     start_date: str
     end_date: str
     federation: str
@@ -154,7 +157,7 @@ def parse_tournament_row(row: List, federation: str) -> Optional[Tournament]:
     """
     Parse a tournament row from the JSON response.
 
-    Row format: [id, name_link, location, time_control, start, end_link, period_text, period, ?]
+    Row format: [id, name_link, location, system, start, end_link, period_text, period, ?]
 
     Args:
         row: List representing a tournament row from the JSON response.
@@ -182,7 +185,7 @@ def parse_tournament_row(row: List, federation: str) -> Optional[Tournament]:
             name = re.sub(r"<[^>]+>", "", name_html).strip() or name_html
 
         location = row[2] if len(row) > 2 else ""
-        time_control = row[3] if len(row) > 3 else "s"
+        system = row[3] if len(row) > 3 else ""
         start_date = row[4] if len(row) > 4 else ""
 
         # End date is in a link too
@@ -198,7 +201,7 @@ def parse_tournament_row(row: List, federation: str) -> Optional[Tournament]:
             tournament_id=tournament_id,
             name=name,
             location=location,
-            time_control=time_control,
+            system=system,
             start_date=start_date,
             end_date=end_date,
             federation=federation,
@@ -392,7 +395,7 @@ def graceful_shutdown(signum: int, frame) -> None:
                     "tournament_id": t.tournament_id,
                     "name": t.name,
                     "location": t.location,
-                    "time_control": t.time_control,
+                    "system": t.system,
                     "start_date": t.start_date,
                     "end_date": t.end_date,
                     "federation": t.federation,
@@ -722,7 +725,7 @@ async def scrape_month(
             "tournament_id": t.tournament_id,
             "name": t.name,
             "location": t.location,
-            "time_control": t.time_control,
+            "system": t.system,
             "start_date": t.start_date,
             "end_date": t.end_date,
             "federation": t.federation,
@@ -760,10 +763,10 @@ async def scrape_month(
 
     elapsed = time.time() - start_time
 
-    # Time control breakdown
-    tc_counts = {}
+    # Pairing system breakdown
+    system_counts = {}
     for t in unique_tournaments:
-        tc_counts[t.time_control] = tc_counts.get(t.time_control, 0) + 1
+        system_counts[t.system] = system_counts.get(t.system, 0) + 1
 
     # Summary
     print("\n" + "=" * 80)
@@ -777,8 +780,8 @@ async def scrape_month(
     print(f"  Time taken: {format_time(elapsed)}")
     print(f"  IDs file: {ids_path}")
     print(f"  JSON file: {json_path}")
-    if tc_counts:
-        print(f"  By time control: {tc_counts}")
+    if system_counts:
+        print(f"  By system: {system_counts}")
     print("=" * 80)
 
     rem_end = _lambda_remaining_ms(lambda_context)
