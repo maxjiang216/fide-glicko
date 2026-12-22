@@ -228,12 +228,24 @@ def compute_coverage(
 
 def gave_up_ids(failure_files: list[list[dict]]) -> set[str]:
     """IDs that failed in at least GIVE_UP_AFTER_RUNS separate failure files
-    (one file per worker invocation)."""
+    (one file per worker invocation). Block and strain errors (429, timeouts,
+    5xx, empty pages) say nothing about the tournament, so they never count:
+    only errors that persist while FIDE serves us normally can give up."""
     from collections import Counter
+
+    from fide_http import is_block_error, is_strain_error
 
     counts: Counter = Counter()
     for entries in failure_files:
-        counts.update({str(e.get("tournament_code")) for e in entries})
+        counts.update(
+            {
+                str(e.get("tournament_code"))
+                for e in entries
+                if not (
+                    is_block_error(e.get("error")) or is_strain_error(e.get("error"))
+                )
+            }
+        )
     return {t for t, n in counts.items() if n >= GIVE_UP_AFTER_RUNS}
 
 
@@ -292,6 +304,13 @@ def merge_newest_first(
             continue
         claimed.update(v for v in ids.to_pylist() if v is not None)
         kept.append(t)
+    if not kept:
+        # Months without any rows (2006-01) keep the columns, so readers of
+        # the merged file still find them.
+        return next(
+            (t.slice(0, 0) for t in tables_newest_first if col in t.column_names),
+            pa.table({}),
+        )
     return concat_unified(kept)
 
 
@@ -410,6 +429,28 @@ def read_expected_ids(bucket: str, base: str, read_bytes: ReadBytes) -> list[str
         raise IncompleteRunError(
             f"Cannot read s3://{bucket}/{ids_key}: {e}; tournament list missing"
         ) from e
+
+
+def weak_skip_ids(
+    bucket: str,
+    base: str,
+    kind: str,
+    *,
+    list_objects: ListObjects | None = None,
+    read_bytes: ReadBytes | None = None,
+) -> set[str]:
+    """Tournaments with at least one weak skip sighting (confirmed or not).
+    Refetching them is a recheck, exempt from the worker's weak-skip breaker."""
+    list_objects, read_bytes = _default_io(list_objects, read_bytes)
+    files = list_month_files(bucket, base, list_objects)
+    if kind == "details":
+        paths, reasons = files.details_skipped, DETAILS_SKIPPABLE_ERRORS
+    elif kind == "reports":
+        paths, reasons = files.reports_skipped, SKIPPABLE_ERRORS
+    else:
+        raise ValueError(f"kind must be details or reports (got {kind!r})")
+    _, weak = _weak_sightings(_read_json_entries(read_bytes, bucket, paths), reasons)
+    return set(weak)
 
 
 def done_ids(

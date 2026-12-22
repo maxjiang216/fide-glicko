@@ -20,7 +20,7 @@ from chunk_worker import (
     reports_processor,
     run_chunk,
 )
-from coverage import done_ids, load_month
+from coverage import done_ids, load_month, weak_skip_ids
 from fide_http import FideBlocked
 
 
@@ -222,6 +222,8 @@ def test_parts_round_trip(tmp_path, monkeypatch):
     # A single "no data found" is provisional (could be an error page): not
     # refetched right away, but not counted as covered either...
     assert done_ids("b", base, "details", now=t0 + 3600, **io_) == {"1", "3"}
+    assert weak_skip_ids("b", base, "details", **io_) == {"3"}
+    assert weak_skip_ids("b", base, "reports", **io_) == set()
     assert "3" in load_month("b", base, **io_).coverage().missing_details
     # ...and refetched once the confirmation gap has passed.
     assert done_ids("b", base, "details", now=t0 + 25 * 3600, **io_) == {"1"}
@@ -272,3 +274,95 @@ def test_block_reports_partial_progress():
         )
     assert ei.value.chunk_result["progress"] == 2
     assert ei.value.chunk_result["remaining"] == 1
+
+
+def _weak(tid):
+    return Outcome(
+        tid, SKIP, {"tournament_code": tid, "error": "no data found"}, final=False
+    )
+
+
+def _collect(flushed):
+    return lambda outs: flushed.extend(o.tid for o in outs) or "p"
+
+
+def test_weak_skip_streak_raises_and_drops_held_skips():
+    flushed = []
+    ids = ["ok1"] + [f"w{i}" for i in range(10)]
+    with pytest.raises(FideBlocked) as e:
+        run_chunk(
+            ids,
+            done=set(),
+            process_one=lambda t: _ok(t) if t.startswith("ok") else _weak(t),
+            flush=_collect(flushed),
+            deadline=float("inf"),
+            max_weak_streak=5,
+        )
+    assert flushed == ["ok1"]  # the 5 weak skips are not saved
+    assert e.value.chunk_result["progress"] == 1
+
+
+def test_weak_skips_released_by_real_page():
+    flushed = []
+    ids = ["w1", "w2", "ok1", "w3", "w4", "ok2", "w5"]
+    res = run_chunk(
+        ids,
+        done=set(),
+        process_one=lambda t: _ok(t) if t.startswith("ok") else _weak(t),
+        flush=_collect(flushed),
+        deadline=float("inf"),
+        max_weak_streak=3,
+    )
+    assert sorted(flushed) == sorted(ids)
+    assert res.unconfirmed == 5
+
+
+def test_rechecks_do_not_trip_breaker():
+    flushed = []
+    ids = [f"w{i}" for i in range(10)]
+    res = run_chunk(
+        ids,
+        done=set(),
+        process_one=_weak,
+        flush=_collect(flushed),
+        deadline=float("inf"),
+        rechecks=set(ids),
+        max_weak_streak=3,
+    )
+    assert sorted(flushed) == sorted(ids)
+    assert res.progress == 10
+
+
+def test_failures_do_not_reset_weak_streak():
+    ids = ["w1", "f1", "w2", "f2", "w3"]
+    with pytest.raises(FideBlocked):
+        run_chunk(
+            ids,
+            done=set(),
+            process_one=lambda t: (
+                Outcome(t, FAIL, error="x") if t.startswith("f") else _weak(t)
+            ),
+            flush=lambda outs: "p",
+            deadline=float("inf"),
+            max_weak_streak=3,
+        )
+
+
+def test_request_budget_stops_and_saves():
+    flushed, asked = [], []
+
+    def process(tid):
+        asked.append(tid)
+        return _ok(tid)
+
+    res = run_chunk(
+        [str(i) for i in range(10)],
+        set(),
+        process,
+        lambda outs: flushed.append(len(outs)) or "p",
+        deadline=float("inf"),
+        out_of_requests=lambda: len(asked) >= 4,
+    )
+    assert res.stopped == "request_budget"
+    assert flushed == [4]
+    assert res.remaining == 6

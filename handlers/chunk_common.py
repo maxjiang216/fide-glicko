@@ -10,7 +10,9 @@ Event shape:
     "chunk_count": 15,
     "bucket": "fide-glicko",
     "details_rate_limit": 0.3,   # details only
-    "reports_rate_limit": 0.3    # reports only
+    "reports_rate_limit": 0.3,   # reports only
+    "max_requests": 50,          # optional: stop cleanly after this many
+    "retry_block": false         # optional: stop on the first block signal
 }
 
 Returns {"remaining": N, "progress": K, ...}. The Step Function invokes the
@@ -88,7 +90,7 @@ def run_chunk_lambda(kind: str, event: dict, context) -> dict:
         reports_processor,
         run_chunk,
     )
-    from coverage import done_ids, load_details
+    from coverage import done_ids, load_details, weak_skip_ids
     from fide_http import AdaptiveRateLimiter, FideBlocked, PoliteFetcher
     from get_tournament_details import _read_ids_from_path
 
@@ -121,8 +123,11 @@ def run_chunk_lambda(kind: str, event: dict, context) -> dict:
     done = done_ids(bucket, base, kind)
     rate = rate_limit_req_s(event, f"{kind}_rate_limit", 0.3)
     fetcher = PoliteFetcher(
-        AdaptiveRateLimiter(rate), hard_deadline=hard_deadline_from_context(context)
+        AdaptiveRateLimiter(rate),
+        hard_deadline=hard_deadline_from_context(context),
+        retry_block=event.get("retry_block", True),
     )
+    max_requests = event.get("max_requests")
     session = make_session()
 
     if kind == "details":
@@ -158,7 +163,17 @@ def run_chunk_lambda(kind: str, event: dict, context) -> dict:
         )
 
     try:
-        result = run_chunk(ids, done, process, flush, deadline=deadline)
+        result = run_chunk(
+            ids,
+            done,
+            process,
+            flush,
+            deadline=deadline,
+            rechecks=weak_skip_ids(bucket, base, kind),
+            out_of_requests=lambda: (
+                max_requests is not None and fetcher.limiter.requests >= max_requests
+            ),
+        )
     except FideBlocked as e:
         summarize(getattr(e, "chunk_result", None), True, str(e))
         raise

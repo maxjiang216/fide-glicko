@@ -11,8 +11,24 @@ aiohttp = pytest.importorskip("aiohttp")
 from get_tournaments import (
     fetch_federation_tournaments,
     is_valid_tournament_id,
+    parse_tournament_row,
     read_federations,
 )
+
+
+def test_list_row_has_pairing_system_not_time_control():
+    """The list's 4th column is the pairing system; a rapid Swiss is also "s"."""
+    row = [
+        "357008",
+        "<a href=/report.phtml?event=357008>Spring Rapid #5</a>",
+        "Tallinn",
+        "s",
+        "2024-03-30",
+        "<a href=/report.phtml?event=357008>2024-03-30</a>",
+    ]
+    t = parse_tournament_row(row, "EST")
+    assert t.system == "s"
+    assert not hasattr(t, "time_control")
 
 
 class TestValidationHelpers:
@@ -121,7 +137,7 @@ class TestGetTournaments:
         assert t.tournament_id
         assert t.name
         assert t.location is not None
-        assert t.time_control
+        assert t.system
         assert t.start_date
         assert t.end_date
         assert t.federation == "USA"

@@ -52,7 +52,7 @@ pytest -m online
 - **Live** `test_cgo_in_federations`: Smoke test that CGO (Republic of Congo) is present—it is hard-coded when missing from FIDE's country selector; alerts if CGO is unavailable
 
 ### `test_get_tournaments.py`
-- **Live**: USA Dec 2025 returns a known count of tournaments; endpoint returns non-empty list with `Tournament` objects (id, name, location, time_control, dates, federation)
+- **Live**: USA Dec 2025 returns a known count of tournaments; endpoint returns non-empty list with `Tournament` objects (id, name, location, system, dates, federation)
 - Requires `aiohttp`; tests are skipped if not installed
 
 ### `test_get_tournament_details.py`

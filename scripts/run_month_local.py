@@ -22,6 +22,11 @@ end lists failed months.
 A month whose S3 data is already complete skips the chunk loops and goes
 straight to merge + validate, which writes coverage_complete.json.
 
+With --max-requests N it runs one small batch instead: at most about N FIDE
+requests, no waiting or retrying on a block (the first block signal ends the
+batch), then exit 0. scripts/fide_batch.sh runs this from a systemd timer, so
+FIDE's per-IP quota refills between batches and a reboot costs one batch.
+
 Examples:
   uv run scripts/run_month_local.py --month 2024-04
   uv run scripts/run_month_local.py --month 2024-01 --month 2024-02 --refresh-list
@@ -53,6 +58,49 @@ STUCK_WAIT_S = 600
 
 class StillBlocked(SystemExit):
     """FIDE kept blocking after every wait: stop the whole run."""
+
+
+class BatchOver(Exception):
+    """--max-requests batch is finished: requests used up, or FIDE blocked us."""
+
+
+class Batch:
+    """Request budget and counters for one --max-requests batch."""
+
+    def __init__(self, max_requests: int):
+        self.left = max_requests
+        self.used = {"details": 0, "reports": 0}
+        self.saved = {"details": 0, "reports": 0}
+        self.failed = 0
+
+    def call(self, name: str, kind: str, fn, event: dict) -> None:
+        """One worker call. Failures wait for a later batch: retrying them now
+        would count as separate runs toward giving a tournament up."""
+        if self.left <= 0:
+            raise BatchOver("requests used up")
+        ev = {**event, "max_requests": self.left, "retry_block": False}
+        try:
+            r = fn(ev, Budget(CALL_BUDGET_S))
+        except FideBlocked as e:
+            self.saved[kind] += (getattr(e, "chunk_result", None) or {}).get(
+                "progress", 0
+            )
+            raise BatchOver(f"blocked: {e}") from e
+        used = r["fetch_stats"]["requests"]
+        self.left -= used
+        self.used[kind] += used
+        self.saved[kind] += r["progress"]
+        self.failed += r["failed"]
+        logger.info(
+            "%s: %d requests, saved %d, remaining %d, %d requests left in batch",
+            name,
+            used,
+            r["progress"],
+            r["remaining"],
+            self.left,
+        )
+        if r["stopped"] != "complete":
+            raise BatchOver(r["stopped"])
 
 
 class Budget:
@@ -119,7 +167,7 @@ def loop_until_done(name: str, fn, event: dict) -> dict:
         time.sleep(STUCK_WAIT_S)
 
 
-def run_month(year: int, month: int, args) -> dict:
+def run_month(year: int, month: int, args, batch: Batch | None = None) -> dict:
     from handlers import details_chunk, ensure_run_name, reports_chunk, split_ids
     from handlers import tournaments
 
@@ -144,6 +192,7 @@ def run_month(year: int, month: int, args) -> dict:
     )
     t0 = time.time()
     logger.info("=== %s: tournament list", run_name)
+    # Already stored for --max-requests months, so this sends nothing then.
     loop_until_done(f"{run_name} tournaments", tournaments.lambda_handler, base_event)
 
     from coverage import load_month
@@ -165,6 +214,26 @@ def run_month(year: int, month: int, args) -> dict:
     if not split.get("success", True) or not split.get("chunks"):
         raise SystemExit(f"split_ids failed: {split}")
     chunks = split["chunks"]
+
+    if batch is not None:
+        from get_tournament_details import _read_ids_from_path
+
+        missing = {
+            "details": set(cov.missing_details),
+            "reports": set(cov.missing_reports),
+        }
+        handlers = {
+            "details": details_chunk.lambda_handler,
+            "reports": reports_chunk.lambda_handler,
+        }
+        for c in chunks:
+            i, n = c["chunk_index"], c["chunk_count"]
+            ids = {str(t) for t in _read_ids_from_path(c["input_path"])}
+            for kind, fn in handlers.items():
+                if ids & missing[kind]:
+                    ev = {**base_event, "chunk_index": i, "chunk_count": n}
+                    batch.call(f"{run_name} chunk {i}/{n} {kind}", kind, fn, ev)
+        return finish(run_name, run_type, args, t0)
 
     for c in chunks:
         ev = {
@@ -222,7 +291,16 @@ def main() -> int:
     ap.add_argument(
         "--federations-s3-uri", help="federations CSV to use (e.g. a test subset)"
     )
+    ap.add_argument(
+        "--max-requests",
+        type=int,
+        help="run one small batch of about this many FIDE requests, then exit",
+    )
     args = ap.parse_args()
+    if args.max_requests is not None and args.max_requests < 1:
+        raise SystemExit("--max-requests must be at least 1")
+    if args.max_requests is not None and args.refresh_list:
+        raise SystemExit("--max-requests cannot limit --refresh-list requests")
     if args.run_type == "custom" and not args.run_name:
         raise SystemExit("--run-name is required with --run-type custom")
     logging.basicConfig(
@@ -240,12 +318,17 @@ def main() -> int:
 
     from coverage import IncompleteRunError
 
+    batch = Batch(args.max_requests) if args.max_requests else None
+    stopped = "nothing left"
     results, failed, pending = [], [], []
     for i, m in enumerate(months, 1):
         logger.info("##### month %d of %d: %s", i, len(months), m)
         y, mo = (int(x) for x in m.split("-"))
         try:
-            results.append(run_month(y, mo, args))
+            results.append(run_month(y, mo, args, batch))
+        except BatchOver as e:
+            stopped = str(e)
+            break
         except StillBlocked:
             raise
         except IncompleteRunError as e:
@@ -256,7 +339,17 @@ def main() -> int:
         except Exception as e:  # one bad month must not stop the backfill
             logger.exception("%s failed; moving on", m)
             failed.append({"month": m, "error": f"{type(e).__name__}: {e}"[:500]})
-    print(json.dumps({"done": results, "pending": pending, "failed": failed}, indent=2))
+    summary = {"done": results, "pending": pending, "failed": failed}
+    print(json.dumps(summary, indent=2))
+    if batch is not None:
+        logger.info(
+            "BATCH month=%s stopped=%r used=%s saved=%s fetch_failures=%d",
+            m,
+            stopped,
+            batch.used,
+            batch.saved,
+            batch.failed,
+        )
     return 1 if failed else 0
 
 

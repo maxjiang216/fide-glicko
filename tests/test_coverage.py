@@ -245,6 +245,11 @@ def test_failures_in_three_runs_are_given_up():
     runs = [[{"tournament_code": "9", "error": "HTTP 404"}]] * 3
     assert gave_up_ids(runs[:2]) == set()
     assert gave_up_ids(runs) == {"9"}
+    transient = [
+        [{"tournament_code": "7", "error": e}]
+        for e in ["HTTP 429", "HTTP 503", "empty response (http 200)"]
+    ]
+    assert gave_up_ids(transient) == set()
     cov = compute_coverage(["8", "9"], {"8", "9"}, {"8"}, set(), set(), set(), {"9"})
     assert cov.complete and cov.gave_up_reports == ["9"]
 
@@ -281,3 +286,14 @@ def test_weak_skip_sightings_must_be_a_day_apart():
         "_file": "prod/2023-12/reports/tournament_reports_chunks/reports_chunk_3_of_7_skipped.json",
     }
     assert skippable_ids([legacy, e(a)]) == {"1"}
+
+
+def test_merge_without_rows_keeps_columns():
+    import pyarrow as pa
+
+    from coverage import merge_newest_first
+
+    empty = pa.table({"tournament_id": pa.array([], pa.string())})
+    merged = merge_newest_first([empty, empty])
+    assert merged.num_rows == 0
+    assert merged.column_names == ["tournament_id"]

@@ -45,6 +45,12 @@ logger = logging.getLogger(__name__)
 
 OK, SKIP, FAIL = "ok", "skip", "fail"
 
+# Real "no data found" pages are rare (0 in 12.8k tournaments across four
+# checked months). A run of first-time weak skips means FIDE is serving pages
+# without the table (outage, error page, layout change), so stop like a block
+# instead of recording skips that a second sighting a day later would confirm.
+MAX_WEAK_SKIP_STREAK = 25
+
 
 @dataclass
 class Outcome:
@@ -67,7 +73,7 @@ class ChunkResult:
     unconfirmed: int = 0  # saved weak skips, still counted in remaining
     failed: list[tuple[str, str]] = field(default_factory=list)
     parts: list[str] = field(default_factory=list)
-    stopped: str = "complete"  # complete | time_budget
+    stopped: str = "complete"  # complete | time_budget | request_budget
 
     @property
     def remaining(self) -> int:
@@ -97,12 +103,27 @@ def run_chunk(
     flush_every: int = 50,
     flush_secs: float = 300.0,
     clock: Callable[[], float] = time.monotonic,
+    rechecks: frozenset[str] | set[str] = frozenset(),
+    max_weak_streak: int = MAX_WEAK_SKIP_STREAK,
+    out_of_requests: Callable[[], bool] = lambda: False,
 ) -> ChunkResult:
-    """Process ids not in done; flush OK/SKIP outcomes in parts. See module doc."""
+    """Process ids not in done; flush OK/SKIP outcomes in parts. See module doc.
+
+    Breaker: weak skips (see Outcome.final) of ids not in rechecks are held
+    back; a real page (OK or strong skip) releases them into the buffer. If
+    max_weak_streak pile up, FIDE is likely serving pages without tables, so
+    they are dropped and FideBlocked is raised. rechecks: ids already seen as
+    weak skips, whose refetch to confirm is expected to be a weak skip again.
+    out_of_requests: checked before each tournament; True stops cleanly.
+    FAIL outcomes neither release nor extend the streak.
+    """
+    from fide_http import FideBlocked
+
     todo = [t for t in dict.fromkeys(ids) if t not in done]
     res = ChunkResult(chunk_size=len(set(ids)), already_done=len(set(ids)) - len(todo))
     buffer: list[Outcome] = []
     last_flush = clock()
+    held: list[Outcome] = []  # weak skips of the current streak
 
     def do_flush() -> None:
         nonlocal buffer, last_flush
@@ -127,16 +148,35 @@ def run_chunk(
                 res.stopped = "time_budget"
                 logger.info("Time budget reached; stopping with work left")
                 break
+            if out_of_requests():
+                res.stopped = "request_budget"
+                logger.info("Request budget used; stopping with work left")
+                break
             out = process_one(tid)
             if out.status == FAIL:
                 res.failed.append((tid, out.error or "unknown"))
                 logger.warning("Not done this round: %s (%s)", tid, out.error)
+            elif out.status == SKIP and not out.final and tid not in rechecks:
+                # Held back until a real page shows FIDE is serving tables.
+                held.append(out)
+                if len(held) >= max_weak_streak:
+                    raise FideBlocked(
+                        f"{len(held)} new tournaments in a row without a data "
+                        f"table (last: {tid}: {(out.result or {}).get('error')}); FIDE may be serving "
+                        "error pages or a changed layout"
+                    )
             else:
+                if out.status == OK or out.final:
+                    buffer.extend(held)
+                    held = []
                 buffer.append(out)
             if len(buffer) >= flush_every or clock() - last_flush >= flush_secs:
                 do_flush()
+        buffer.extend(held)
+        held = []
     except BaseException as exc:
-        # FideBlocked or any other error: save fetched work first, then attach
+        # FideBlocked or any other error: save fetched work first (but not
+        # held weak skips: they may be bogus and are refetched later), then attach
         # what was done so the caller can still report progress.
         try:
             do_flush()

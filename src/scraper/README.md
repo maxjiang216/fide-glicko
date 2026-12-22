@@ -316,7 +316,7 @@ Each tournament includes:
 - `tournament_id`: Unique tournament identifier
 - `name`: Tournament name
 - `location`: Tournament location
-- `time_control`: Time control type (`s` = standard, `r` = rapid, `b` = blitz)
+- `system`: Pairing system, as in the details data (`s` = Swiss, `r` = round robin, `t` = team, ...). Not the time control, which only details pages have
 - `start_date`: Tournament start date
 - `end_date`: Tournament end date
 - `federation`: Federation code
@@ -400,7 +400,12 @@ Each tournament detail includes:
 - `start_date`, `end_date`: Tournament dates
 - `date_received`, `date_registered`: Administrative dates
 - `type`: Tournament type
-- `time_control`: Time control information
+- `time_control`: `S` (standard), `R` (rapid), `B` (blitz), or null
+- `time_control_raw`: FIDE's original text
+- `tc_periods`: Parsed periods, e.g. `40/90+30` (40 moves in 90 min, then 30 min); null if unclear
+- `tc_base_minutes`: Minutes of all periods together
+- `tc_increment_seconds`: Seconds per move (0 if none)
+- `tc_is_delay`: True if those seconds are a delay, not an increment
 - `zone`: FIDE zone
 - `chief_arbiter`, `deputy_chief_arbiter`, `arbiter`, `assistant_arbiter`: Lists of arbiters (stored as semicolon-separated strings in Parquet)
 - `chief_organizer`, `organizer`: Lists of organizers (stored as semicolon-separated strings in Parquet)

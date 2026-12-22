@@ -210,7 +210,7 @@ def finalize(
             "tournament_id": t.tournament_id,
             "name": t.name,
             "location": t.location,
-            "time_control": t.time_control,
+            "system": t.system,
             "start_date": t.start_date,
             "end_date": t.end_date,
             "federation": t.federation,

@@ -1,0 +1,10 @@
+[Unit]
+Description=FIDE scraping batch every 2 hours
+
+[Timer]
+OnCalendar=*-*-* 00/2:15:00
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

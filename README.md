@@ -1,22 +1,26 @@
 # FIDE Glicko Rating System
 
-A Python implementation of the FIDE Glicko rating system for chess players.
+Glicko-2 ratings for chess players, computed from official FIDE tournament results.
 
 ## Overview
 
-This project implements the Glicko rating system as used by FIDE (Fédération Internationale des Échecs) for calculating chess player ratings. The Glicko system is an improvement over the Elo rating system, incorporating rating deviation (RD) to better represent the uncertainty in a player's rating.
+FIDE publishes Elo ratings. This project collects the results of FIDE-rated tournaments and uses them to estimate player skill with Glicko-2, which also tracks how uncertain each rating is, with the aim of predicting results better than Elo does.
 
-**Architecture:**
-- **Python**: Exploratory work, prototyping, and web scraping
-- **Rust**: Core rating computations (planned)
+- **Scraping pipeline (Python):** collects tournaments, details and games into Parquet files on S3. It runs locally or on AWS (Lambda + Step Functions).
+- **Rating engine (Rust):** in development on a separate branch.
+
+Scraped data is not part of this repository.
 
 ## Project Structure
 
-- **`src/`**: Production-ready source code
-  - **`src/scraper/`**: FIDE website scraping scripts (see [src/scraper/README.md](src/scraper/README.md) for detailed documentation)
-- **`exploratory/`**: Experimental code, prototypes, and one-off analysis scripts
-- **`data/`**: Scraped data and intermediate files
-- **`scripts/`**: Utility scripts and automation tools
+- **`src/scraper/`**: Scraping and parsing code ([README](src/scraper/README.md))
+- **`handlers/`**: AWS Lambda entry points ([README](handlers/README.md))
+- **`scripts/`**: Pipeline, backfill and maintenance scripts ([README](scripts/README.md))
+- **`infra/`**: Step Function, IAM policies and systemd units ([README](infra/README.md))
+- **`tests/`**: Offline and online tests ([README](tests/README.md))
+- **`docs/`**: [Pipeline design](docs/pipeline-design.md) and [run log](docs/run-log.md)
+- **`exploratory/`**: Prototypes and one-off analysis
+- **`data/`**: Local output (not in git)
 
 ## Installation
 

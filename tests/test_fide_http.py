@@ -62,7 +62,9 @@ def _script(*errors):
     return fetch, calls
 
 
-@pytest.mark.parametrize("err", [CONNECT_TIMEOUT, REFUSED, "empty response (http 200)"])
+@pytest.mark.parametrize(
+    "err", [CONNECT_TIMEOUT, REFUSED, "empty response (http 200)", "HTTP 429"]
+)
 def test_block_errors(err):
     assert is_block_error(err)
     assert not is_strain_error(err)
@@ -72,7 +74,6 @@ def test_block_errors(err):
     "err",
     [
         "HTTP 502",
-        "HTTP 429",
         READ_TIMEOUT,
         "network error: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))",
     ],
@@ -253,3 +254,14 @@ def test_empty_page_is_not_no_data(module):
 
     result, error, _, _ = fetch("365437", Session(), max_attempts=1)
     assert result is None and error == EMPTY_PAGE_ERROR
+
+
+def test_no_block_retry_raises_on_first_signal():
+    clock = FakeClock()
+    fetch, calls = _script("HTTP 429", None)
+    fetcher = PoliteFetcher(
+        _limiter(clock), sleep=clock.sleep, clock=clock, retry_block=False
+    )
+    with pytest.raises(FideBlocked):
+        fetcher.fetch("t", fetch)
+    assert len(calls) == 1

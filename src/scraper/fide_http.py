@@ -4,14 +4,16 @@ retry goes through, automatic slowdown on signs of strain, and a hard stop
 (FideBlocked) when FIDE starts blocking our IP.
 
 FIDE's throttling (CloudWatch, Mar–May 2026) is a per-IP firewall block: packets
-silently dropped (connect timeouts) or connections refused, never HTTP 429.
+silently dropped (connect timeouts) or connections refused. Since late Nov 2026
+FIDE also throttles with HTTP 429 or empty 200 pages; even at 0.05 req/s the
+429s kept coming, so a 429 is a block, not a load signal.
 Once an IP is blocked it essentially never recovers within a run, so grinding on
 only wastes Lambda time and may extend the block. The rule here:
 
   block signal  -> wait 30s, try once more, then raise FideBlocked
                    (Step Functions waits 30min -> 1h -> 2h ... before retrying)
   strain signal -> halve the request rate, retry later through the limiter
-                   (HTTP 5xx/429, read timeouts, dropped connections, latency
+                   (HTTP 5xx, read timeouts, dropped connections, latency
                    climbing well above its baseline)
   clean streak  -> creep the rate back up toward the configured target
 
@@ -53,16 +55,16 @@ def is_empty_page(content: Optional[bytes]) -> bool:
 
 
 # Connection never established: the firewall is dropping or refusing us.
-# Empty pages are treated the same way: stop and wait instead of recording
-# thousands of bogus results.
+# Empty pages and HTTP 429 are treated the same way: stop and wait instead of
+# recording thousands of bogus results or failures.
 _BLOCK_RE = re.compile(
     r"connect ?timeout|connecttimeout|errno 111|connection refused"
-    r"|failed to establish a new connection|http 403|empty response",
+    r"|failed to establish a new connection|http 403|http 429|empty response",
     re.I,
 )
 # Server reachable but struggling or shedding load.
 _STRAIN_RE = re.compile(
-    r"http (429|5\d\d)|read timed out|read ?timeout|remotedisconnected"
+    r"http 5\d\d|read timed out|read ?timeout|remotedisconnected"
     r"|remote end closed|connection reset|connection aborted|\beof\b|broken pipe",
     re.I,
 )
@@ -187,6 +189,8 @@ class PoliteFetcher:
     limiter: AdaptiveRateLimiter
     block_retry_wait_s: float = 30.0
     strain_retries: int = 3
+    # False: raise FideBlocked on the first block signal, without the one retry.
+    retry_block: bool = True
     # Absolute clock() time by which fetch() must have returned (Lambda end
     # minus time to save work). A retry is only made if a whole attempt fits.
     hard_deadline: float = float("inf")
@@ -227,7 +231,7 @@ class PoliteFetcher:
         Returns the fetch result. Page-structure errors (e.g. "no data found")
         come back as-is. Strain errors are retried (slower) up to
         strain_retries times, then returned. Raises FideBlocked if a block
-        signal repeats after one wait.
+        signal repeats after one wait (or at once if retry_block is False).
         """
         block_retried = False
         strain_left = self.strain_retries
@@ -243,7 +247,7 @@ class PoliteFetcher:
                     self.clock() + self.block_retry_wait_s + self.attempt_budget_s
                     > self.hard_deadline
                 )
-                if block_retried or no_time:
+                if block_retried or no_time or not self.retry_block:
                     raise FideBlocked(
                         f"FIDE blocking this IP ({label}: {error}); stopping so the "
                         "run can wait instead of grinding"

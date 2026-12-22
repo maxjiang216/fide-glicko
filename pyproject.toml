@@ -1,7 +1,7 @@
 [project]
 name = "fide-glicko"
 version = "0.1.0"
-description = "Add your description here"
+description = "Glicko-2 chess ratings from official FIDE tournament results"
 requires-python = ">=3.13"
 dependencies = [
     "boto3>=1.35.0",
