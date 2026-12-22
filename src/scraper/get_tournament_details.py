@@ -34,6 +34,7 @@ from fide_http import (
     PoliteFetcher,
     is_empty_page,
 )
+from time_control import parse_clock
 from bs4 import BeautifulSoup
 from tqdm import tqdm
 
@@ -205,6 +206,18 @@ def parse_time_control(raw: str) -> tuple[Optional[str], bool]:
     if code is None:
         return None, True
     return code, False
+
+
+def clock_columns(raw: str) -> Dict:
+    """Original time control text plus the clock settings parsed from it."""
+    clock = parse_clock(raw)
+    return {
+        "time_control_raw": raw or None,
+        "tc_periods": clock.periods,
+        "tc_base_minutes": clock.base_minutes,
+        "tc_increment_seconds": clock.increment_seconds,
+        "tc_is_delay": clock.is_delay,
+    }
 
 
 def parse_n_players(raw: str) -> tuple[Optional[int], bool]:
@@ -522,6 +535,7 @@ def flatten_result(result: Dict) -> Dict:
         tc_raw = details.get("time_control", "")
         tc_code, _ = parse_time_control(tc_raw)
         flattened["time_control"] = tc_code
+        flattened.update(clock_columns(tc_raw))
 
         # Dates: datetime or None
         for field in ["start_date", "end_date", "date_received", "date_registered"]:
